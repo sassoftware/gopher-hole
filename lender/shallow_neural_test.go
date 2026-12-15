@@ -3,6 +3,7 @@ package lender
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/sassoftware/gopher-hole/metrics"
 	"github.com/stretchr/testify/assert"
@@ -1141,4 +1142,63 @@ func TestShallowNeuralNetwork_SetFeatureNormalizations(t *testing.T) {
 		require.NoError(t, err)
 		assert.Nil(t, nn.featureNormalizations)
 	})
+}
+
+func newDescriptorFixture(t *testing.T) (nn *ShallowNeuralNetwork, level, queue *metrics.Metric) {
+	t.Helper()
+	level = metrics.NewMetric("level", nil)
+	queue = metrics.NewMetric("queue", nil)
+	nn = NewShallowNeuralNetwork(2, 3, nil)
+	require.NoError(t, nn.SetFeatureDescriptors([]*FeatureDescriptor{
+		{SourceMetricName: "level", InputIndex: 1},
+		{SourceMetricName: "queue", InputIndex: 0, UseTrend: true},
+	}))
+	level.InsertRecord(0.7)
+	return nn, level, queue
+}
+
+func TestShallowNeuralNetwork_Predict_Descriptors(t *testing.T) {
+	nn, level, queue := newDescriptorFixture(t)
+	for i := range 6 {
+		queue.InsertRecord(float64(i) * 10)
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	trend, err := queue.Trend(DefaultFeatureWindow)
+	require.NoError(t, err)
+	require.NotZero(t, trend)
+	want := nn.PredictSample([]float64{trend, 0.7})[0]
+
+	// Metric order must not matter: inputs are matched by name.
+	for _, list := range [][]*metrics.Metric{{level, queue}, {queue, level}} {
+		got, err := nn.Predict(list)
+		require.NoError(t, err)
+		assert.InDelta(t, want, got, 1e-9)
+	}
+}
+
+func TestShallowNeuralNetwork_Predict_DescriptorTrendWithoutHistory(t *testing.T) {
+	nn, level, queue := newDescriptorFixture(t)
+	queue.InsertRecord(5) // too few records for a trend
+
+	got, err := nn.Predict([]*metrics.Metric{level, queue})
+	require.NoError(t, err)
+	assert.InDelta(t, nn.PredictSample([]float64{0, 0.7})[0], got, 1e-9)
+}
+
+func TestShallowNeuralNetwork_Predict_DescriptorErrors(t *testing.T) {
+	nn, level, queue := newDescriptorFixture(t)
+
+	_, err := nn.Predict([]*metrics.Metric{level})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `metric "queue" not supplied`)
+
+	_, err = nn.Predict([]*metrics.Metric{metrics.NewMetric("level", nil), queue})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `most recent value of metric "level"`)
+
+	require.NoError(t, nn.SetFeatureDescriptors([]*FeatureDescriptor{{SourceMetricName: "level", InputIndex: 5}}))
+	_, err = nn.Predict([]*metrics.Metric{level})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "out of range")
 }

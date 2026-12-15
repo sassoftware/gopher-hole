@@ -2,6 +2,7 @@ package lender
 
 import (
 	"math"
+	"time"
 
 	"github.com/sassoftware/gopher-hole/metrics"
 )
@@ -58,6 +59,10 @@ func ApplyNormalization(val float64, fn *FeatureNormalization) float64 {
 	}
 }
 
+// DefaultFeatureWindow is the lookback used to read a feature's metric when its
+// FeatureDescriptor does not set a Window.
+const DefaultFeatureWindow = 5 * time.Minute
+
 // FeatureDescriptor describes how a single neural network input is derived
 // from a base metric. It is set imperatively at model load time and is NOT
 // serialized to the model JSON file.
@@ -65,11 +70,15 @@ func ApplyNormalization(val float64, fn *FeatureNormalization) float64 {
 // FeatureDescriptor is the single source of truth for a feature's slot in the
 // input vector (InputIndex) and the normalization applied to it (NormType).
 // Training and inference both derive this information from the descriptor list.
+// ShallowNeuralNetwork.Predict reads each input as the descriptor directs.
 type FeatureDescriptor struct {
 	// SourceMetricName is the name of the base *metrics.Metric to read.
 	SourceMetricName string
 	// UseTrend, when true, calls Trend() on the metric instead of GetMostRecent().
 	UseTrend bool
+	// Window is how far back to look when reading the metric. Zero means
+	// DefaultFeatureWindow.
+	Window time.Duration
 	// InputIndex is the zero-based position in the neural-network input vector that
 	// this descriptor feeds. Explicit indexing means descriptor order is irrelevant.
 	InputIndex int

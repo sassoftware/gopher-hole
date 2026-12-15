@@ -227,32 +227,29 @@ func (nn *ShallowNeuralNetwork) PredictSample(inputs []float64) []float64 {
 }
 
 // Predict implements AIModel interface.
-// It extracts values from the metrics and returns a single prediction.
+//
+// When feature descriptors have been set (see SetFeatureDescriptors), each
+// input is read from the metric named by its descriptor: the latest value, or
+// the trend when UseTrend is set. Metrics are matched by name, so the order of
+// metricsList is irrelevant and a missing metric is an error. A trend that
+// cannot be computed yet (too little history) is treated as 0.
+//
+// Without descriptors, the most recent value of each metric is used in list
+// order, padded or truncated to the network's input count.
 func (nn *ShallowNeuralNetwork) Predict(metricsList []*metrics.Metric) (float64, error) {
 	if metricsList == nil {
 		return 0.0, fmt.Errorf("metricsList cannot be nil")
 	}
 
-	// Extract metric values as inputs
-	inputs := make([]float64, 0, len(metricsList))
-	for _, m := range metricsList {
-		if m != nil {
-			// Use the metric's most recent value
-			if value, err := m.GetMostRecent(5 * time.Minute); err == nil {
-				inputs = append(inputs, value)
-			} else {
-				// If we can't get the value, return an error
-				return 0.0, fmt.Errorf("failed to get most recent metric value: %w", err)
-			}
-		}
+	var inputs []float64
+	var err error
+	if len(nn.featureDescriptors) > 0 {
+		inputs, err = nn.inputsFromDescriptors(metricsList)
+	} else {
+		inputs, err = nn.inputsFromMetricOrder(metricsList)
 	}
-
-	// Pad or truncate to match expected inputs
-	for len(inputs) < nn.numInputs {
-		inputs = append(inputs, 0.0)
-	}
-	if len(inputs) > nn.numInputs {
-		inputs = inputs[:nn.numInputs]
+	if err != nil {
+		return 0.0, err
 	}
 
 	outputs := nn.PredictSample(inputs)
@@ -260,6 +257,64 @@ func (nn *ShallowNeuralNetwork) Predict(metricsList []*metrics.Metric) (float64,
 		return outputs[0], nil
 	}
 	return 0.0, nil
+}
+
+// inputsFromDescriptors builds the input vector from the feature descriptors.
+func (nn *ShallowNeuralNetwork) inputsFromDescriptors(metricsList []*metrics.Metric) ([]float64, error) {
+	byName := make(map[string]*metrics.Metric, len(metricsList))
+	for _, m := range metricsList {
+		if m != nil {
+			byName[m.GetName()] = m
+		}
+	}
+
+	inputs := make([]float64, nn.numInputs)
+	for _, fd := range nn.featureDescriptors {
+		if fd.InputIndex < 0 || fd.InputIndex >= nn.numInputs {
+			return nil, fmt.Errorf("feature descriptor for metric %q: input index %d out of range [0, %d)",
+				fd.SourceMetricName, fd.InputIndex, nn.numInputs)
+		}
+		m, ok := byName[fd.SourceMetricName]
+		if !ok {
+			return nil, fmt.Errorf("metric %q not supplied", fd.SourceMetricName)
+		}
+		window := fd.Window
+		if window <= 0 {
+			window = DefaultFeatureWindow
+		}
+		if fd.UseTrend {
+			inputs[fd.InputIndex], _ = m.Trend(window) // too little history -> 0
+			continue
+		}
+		v, err := m.GetMostRecent(window)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get most recent value of metric %q: %w", fd.SourceMetricName, err)
+		}
+		inputs[fd.InputIndex] = v
+	}
+	return inputs, nil
+}
+
+// inputsFromMetricOrder builds the input vector from each metric's most recent
+// value in list order.
+func (nn *ShallowNeuralNetwork) inputsFromMetricOrder(metricsList []*metrics.Metric) ([]float64, error) {
+	inputs := make([]float64, 0, len(metricsList))
+	for _, m := range metricsList {
+		if m == nil {
+			continue
+		}
+		value, err := m.GetMostRecent(DefaultFeatureWindow)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get most recent metric value: %w", err)
+		}
+		inputs = append(inputs, value)
+	}
+
+	// Pad or truncate to match expected inputs
+	for len(inputs) < nn.numInputs {
+		inputs = append(inputs, 0.0)
+	}
+	return inputs[:nn.numInputs], nil
 }
 
 // Train implements Trainable interface.
