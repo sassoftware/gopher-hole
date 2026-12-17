@@ -73,7 +73,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: dortort/betterleaks-action@v0.1.0
+      - uses: dortort/betterleaks-action@v0.3.0
         id: betterleaks
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
