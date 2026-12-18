@@ -269,11 +269,23 @@ func (nn *ShallowNeuralNetwork) inputsFromDescriptors(metricsList []*metrics.Met
 	}
 
 	inputs := make([]float64, nn.numInputs)
-	for _, fd := range nn.featureDescriptors {
+	used := make([]bool, nn.numInputs)
+	// Validate our inputs first
+	for i, fd := range nn.featureDescriptors {
+		if fd == nil {
+			return nil, fmt.Errorf("feature descriptor at position %d is nil", i)
+		}
 		if fd.InputIndex < 0 || fd.InputIndex >= nn.numInputs {
 			return nil, fmt.Errorf("feature descriptor for metric %q: input index %d out of range [0, %d)",
 				fd.SourceMetricName, fd.InputIndex, nn.numInputs)
 		}
+		if used[fd.InputIndex] {
+			return nil, fmt.Errorf("feature descriptor for metric %q: duplicate input index %d",
+				fd.SourceMetricName, fd.InputIndex)
+		}
+		used[fd.InputIndex] = true
+	}
+	for _, fd := range nn.featureDescriptors {
 		m, ok := byName[fd.SourceMetricName]
 		if !ok {
 			return nil, fmt.Errorf("metric %q not supplied", fd.SourceMetricName)
