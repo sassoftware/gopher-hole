@@ -286,6 +286,9 @@ func (nn *ShallowNeuralNetwork) inputsFromDescriptors(metricsList []*metrics.Met
 		used[fd.InputIndex] = true
 	}
 	for _, fd := range nn.featureDescriptors {
+		if fd.Derive != nil {
+			continue
+		}
 		m, ok := byName[fd.SourceMetricName]
 		if !ok {
 			return nil, fmt.Errorf("metric %q not supplied", fd.SourceMetricName)
@@ -303,6 +306,11 @@ func (nn *ShallowNeuralNetwork) inputsFromDescriptors(metricsList []*metrics.Met
 			return nil, fmt.Errorf("failed to get most recent value of metric %q: %w", fd.SourceMetricName, err)
 		}
 		inputs[fd.InputIndex] = v
+	}
+	for _, fd := range nn.featureDescriptors {
+		if fd.Derive != nil {
+			inputs[fd.InputIndex] = fd.Derive(inputs)
+		}
 	}
 	return inputs, nil
 }

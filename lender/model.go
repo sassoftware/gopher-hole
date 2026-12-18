@@ -72,8 +72,15 @@ const DefaultFeatureWindow = 5 * time.Minute
 // Training and inference both derive this information from the descriptor list.
 // ShallowNeuralNetwork.Predict reads each input as the descriptor directs.
 type FeatureDescriptor struct {
-	// SourceMetricName is the name of the base *metrics.Metric to read.
+	// SourceMetricName is the name of the base *metrics.Metric to read. It is
+	// unused when Derive is set.
 	SourceMetricName string
+	// Derive, when set, makes this a derived feature: instead of reading a
+	// metric, Predict computes the input from the raw (not yet normalized)
+	// values of the metric-backed inputs. Derived features are evaluated after
+	// all metric-backed inputs, in descriptor-list order, and may read the
+	// values of derived inputs that precede them.
+	Derive func(inputs []float64) float64
 	// UseTrend, when true, calls Trend() on the metric instead of GetMostRecent().
 	UseTrend bool
 	// Window is how far back to look when reading the metric. Zero means
